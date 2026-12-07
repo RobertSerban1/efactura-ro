@@ -1,34 +1,35 @@
 # efactura-ro
 
-Citește facturile **e-Factura** românești (UBL 2.1 / CIUS-RO) din fișiere XML și din arhivele ZIP descărcate din SPV.
+A Python reader for Romanian **e-Factura** invoices (UBL 2.1 / CIUS-RO), from XML files and from the ZIP archives downloaded from SPV (the ANAF private space).
 
-- Refuză curat fișierele care nu sunt facturi e-Factura (fără marcajul CIUS-RO, cu DOCTYPE, XML stricat).
-- Limite împotriva fișierelor făcute să consume memoria (ZIP-bombe, prea multe linii sau fișiere).
-- Nu face apeluri de rețea și nu urmează entități externe.
-- Dă sumele ca `Decimal`, notele de credit cu semn negativ, codul de bare (GTIN) doar cu cifra de control corectă.
+- Refuses cleanly any file that is not an e-Factura invoice (no CIUS-RO mark, contains a DOCTYPE, broken XML).
+- Limits on size, number of lines and number of archive members, so that crafted files cannot exhaust memory (ZIP bombs and similar).
+- No network access and no external entity resolution.
+- Amounts are `Decimal`; credit notes are negative; barcodes (GTIN) are kept only when the check digit is valid.
 
-## Instalare
+## Install
 
 ```bash
 pip install efactura-ro
 ```
 
-## Exemplu
+## Example
 
 ```python
 from pathlib import Path
 from efactura import read_path, read_bytes
 
-for inv in read_path(Path("facturi-luna")):      # XML și ZIP, recursiv
+for inv in read_path(Path("invoices-october")):      # XML and ZIP, recursively
     print(inv.number, inv.issue_date, inv.supplier.name, inv.gross_total)
     for line in inv.lines:
         print("   ", line.description, line.quantity, line.unit_price)
 
-# din bytes (de ex. un fișier încărcat într-o aplicație web)
-invoices = list(read_bytes("arhiva.zip", open("arhiva.zip", "rb").read()))
+# from bytes, e.g. a file uploaded to a web application
+with open("archive.zip", "rb") as fh:
+    invoices = list(read_bytes("archive.zip", fh.read()))
 ```
 
-## Dezvoltare
+## Development
 
 ```bash
 python -m venv .venv && source .venv/bin/activate
@@ -36,8 +37,12 @@ pip install -e ".[dev]"
 pytest -q
 ```
 
-Testele folosesc doar facturi fictive generate în `tests/conftest.py`.
+The tests use only fictive invoices generated in `tests/conftest.py`. No real invoice is stored in this repository.
 
-## Licență
+## Status
 
-MIT, vezi [LICENSE](LICENSE).
+Early version (0.1.0). It reads invoices; it does not yet validate them against the official UBL / CIUS-RO schemas or the BR-RO business rules.
+
+## License
+
+MIT. See [LICENSE](LICENSE).

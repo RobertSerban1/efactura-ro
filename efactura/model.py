@@ -1,4 +1,4 @@
-"""Modelul normalizat al unei facturi, independent de formatul sursă."""
+"""The normalized invoice model, independent of the source format."""
 from __future__ import annotations
 
 import re
@@ -21,7 +21,7 @@ def strip_diacritics(text: str) -> str:
 
 
 def normalize_cui(raw: str | None) -> str:
-    """'RO 12345678' -> '12345678'. Păstrează doar cifrele; codurile străine rămân cum sunt."""
+    """'RO 12345678' -> '12345678'. Keeps only the digits; foreign codes are kept as they are."""
     if not raw:
         return ""
     s = raw.strip().upper().replace(" ", "")
@@ -31,8 +31,8 @@ def normalize_cui(raw: str | None) -> str:
 
 
 def cui_checks_out(cui: str) -> bool:
-    """CUI-ul românesc are cifra de control bună (ultima cifră, după cheia 753217532). Unul care nu o are nu poate fi al
-    unei firme reale: nu se întreabă ANAF despre el (CUI-urile fictive din demo și din teste sunt făcute așa)."""
+    """A Romanian CUI (tax ID) has a valid check digit (the last digit, using the key 753217532). One without it cannot belong
+    to a real company, so ANAF is not asked about it (fictive CUIs in demos and tests are built this way)."""
     if not (cui.isdigit() and 2 <= len(cui) <= 10):
         return False
     body, control = cui[:-1].rjust(9, "0"), int(cui[-1])
@@ -40,14 +40,14 @@ def cui_checks_out(cui: str) -> bool:
     return (0 if rest == 10 else rest) == control
 
 
-# Prefixe GS1 pentru coduri interne, nu globale: cântărite în magazin, cupoane, numerotarea proprie a unui comerciant
-# (GTIN-13 cu 02, 04, 20-29 și 05/98/99). Același număr poate fi alt produs în alt magazin, deci nu identifică nimic.
+# GS1 prefixes for internal codes, not global ones: in-store weighed items, coupons, a retailer's own numbering
+# (GTIN-13 starting with 02, 04, 20-29 and 05/98/99). The same number can be another product in another shop, so it identifies nothing.
 GTIN_INTERNAL = re.compile(r"^(0[245]|2\d|9[89])")
 
 
 def gtin_ok(code: str | None) -> str | None:
-    """Codul de bare (EAN/GTIN-8, 12, 13 sau 14) cu cifra de control bună, adus la 14 cifre; altfel None. Un cod cu cifra
-    de control greșită (o cifră scrisă greșit sau un număr intern) nu identifică produsul și nu se folosește niciodată."""
+    """The barcode (EAN/GTIN-8, 12, 13 or 14) with a valid check digit, padded to 14 digits; otherwise None. A code with a wrong
+    check digit (a mistyped digit or an internal number) does not identify the product and is never used."""
     digits = re.sub(r"\s", "", code or "")
     if not digits.isdigit() or len(digits) not in (8, 12, 13, 14) or not digits.strip("0"):
         return None
@@ -58,17 +58,16 @@ def gtin_ok(code: str | None) -> str | None:
     return None if GTIN_INTERNAL.match(full[1:]) else full
 
 
-# O lună scrisă cu cifre, lângă an: „2026-11”, „2026/11”, „11/2026”, „11.2026”, „11-2026”. Fără ea scoasă, fiecare lună ar
-# fi alt articol („Administrare clădire 2026-10” ≠ „... 2026-11”) și nicio verificare n-ar vedea istoricul.
+# A month written in digits next to a year: "2026-11", "2026/11", "11/2026", "11.2026", "11-2026". Without removing it,
+# every month would be a different item ("Building admin 2026-10" != "... 2026-11") and no check would see the history.
 MONTH_NUMBERS = re.compile(r"\b(?:(?:19|20)\d{2}[./-](?:0?[1-9]|1[0-2])|(?:0?[1-9]|1[0-2])[./-](?:19|20)\d{2})\b")
 
 
 def item_key(description: str, code: str | None = None) -> str:
-    """Cheia stabilă după care urmărim un produs/serviciu de la o lună la alta.
+    """The stable key used to follow a product/service from one month to the next.
 
-    Codul articolului are prioritate. Altfel, descrierea fără diacritice, fără
-    lună/an/dată, ca „Mentenanță octombrie 2026” și „Mentenanță septembrie 2026”
-    să fie același lucru.
+    The item code takes priority. Otherwise, the description without diacritics and without
+    month/year/date, so that "Mentenanță octombrie 2026" and "Mentenanță septembrie 2026" are the same item.
     """
     if code and code.strip():
         return "cod:" + code.strip().lower()
@@ -83,7 +82,7 @@ def item_key(description: str, code: str | None = None) -> str:
 
 
 def name_tokens(name: str) -> str:
-    """Numele unei firme fără forma juridică, pentru căutare în descrieri."""
+    """A company name without its legal form, for searching in descriptions."""
     s = strip_diacritics(name).lower()
     s = re.sub(r"[^a-z0-9 ]+", " ", s)
     words = [w for w in s.split() if w not in _FORME_JURIDICE]
@@ -94,8 +93,8 @@ def name_tokens(name: str) -> str:
 class Party:
     cui: str
     name: str
-    site: str = ""          # site-ul firmei, din emailul sau adresa web de pe factură (doar domeniul; '' = nespus)
-    region: str = ""        # județul din adresă (CountrySubentity „RO-GJ” → „GJ”; '' = nespus)
+    site: str = ""          # the company's website, from the email or web address on the invoice (domain only; '' = not stated)
+    region: str = ""        # county from the address (CountrySubentity "RO-GJ" -> "GJ"; '' = not stated)
 
 
 FREE_MAIL = {"gmail.com", "googlemail.com", "yahoo.com", "yahoo.ro", "yahoo.co.uk", "hotmail.com", "outlook.com",
@@ -105,8 +104,8 @@ _DOMAIN = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?(?:\.[a-z0-9](?:[a-z
 
 
 def site_of(email: str | None = None, website: str | None = None) -> str:
-    """Site-ul unei firme de pe factură: adresa web, altfel domeniul emailului; nu unul gratuit (gmail, yahoo...), care nu
-    spune nimic despre firmă. Doar domeniul se păstrează, nu adresa de email (care poate fi a unei persoane)."""
+    """A company's website from the invoice: the web address, otherwise the email domain; not a free provider (gmail, yahoo...),
+    which says nothing about the company. Only the domain is kept, not the email address (which may belong to a person)."""
     for raw, mail in ((website, False), (email, True)):
         raw = (raw or "").strip().lower()
         if mail:
@@ -130,11 +129,11 @@ class InvoiceLine:
     unit_price: Decimal
     net_amount: Decimal
     vat_rate: Decimal | None
-    adjust: Decimal = Decimal(0)     # adaosurile minus reducerile de pe linie (AllowanceCharge), deja în net_amount
-    period_start: date | None = None # perioada facturată: a liniei (InvoicePeriod pe linie) sau, altfel, a facturii
+    adjust: Decimal = Decimal(0)     # charges minus allowances on the line (AllowanceCharge), already included in net_amount
+    period_start: date | None = None # billed period: the line's (InvoicePeriod on the line) or, otherwise, the invoice's
     period_end: date | None = None
     vat_category: str | None = None  # felul TVA-ului pe linie (ClassifiedTaxCategory/ID): S, Z, E, AE, K, G, O...
-    gtin: str | None = None          # codul de bare al produsului (StandardItemIdentification, GTIN), doar cu cifra de control bună
+    gtin: str | None = None          # product barcode (StandardItemIdentification, GTIN), only with a valid check digit
 
     @property
     def key(self) -> str:
@@ -157,21 +156,21 @@ class Invoice:
     period_end: date | None = None
     source_file: str = ""
     file_hash: str = ""
-    due_date: date | None = None     # scadența, dacă factura o spune
-    ref_number: str = ""             # la o notă de credit: numărul facturii pe care o stornează
-    ibans: tuple[str, ...] = ()      # conturile în care furnizorul cere plata (PaymentMeans), normalizate
-    # pentru verificarea facturii cu ea însăși (cota de TVA, socotelile, cursul valutar)
-    supply_date: date | None = None  # data livrării / a faptului generator: TaxPointDate, livrarea sau sfârșitul perioadei
+    due_date: date | None = None     # due date, if the invoice states it
+    ref_number: str = ""             # for a credit note: the number of the invoice it reverses
+    ibans: tuple[str, ...] = ()      # accounts to which the supplier asks for payment (PaymentMeans), normalized
+    # for checking the invoice against itself (VAT rate, arithmetic, exchange rate)
+    supply_date: date | None = None  # delivery date / tax point: TaxPointDate, the delivery, or the end of the period
     lines_total: Decimal | None = None   # suma liniilor, cum o scrie factura (LineExtensionAmount)
     doc_adjust: Decimal = Decimal(0)     # adaosurile minus reducerile la nivel de document
-    vat_breakdown: tuple[tuple[Decimal, Decimal, Decimal], ...] = ()   # (cota, baza, TVA) pe fiecare cotă
-    tax_currency: str = ""               # moneda în care e scris și TVA-ul (RON la o factură în valută)
-    vat_tax_currency: Decimal | None = None   # TVA-ul în acea monedă
-    prepaid: Decimal = Decimal(0)        # avansul deja plătit, scăzut din total (LegalMonetaryTotal/PrepaidAmount)
-    vat_exemptions: str = ""             # motivele scutirii de TVA scrise pe factură, pe cote („E: VATEX-EU-...”)
-    payment_means: str = ""              # felul plății (PaymentMeansCode): 10 = numerar, 30/42/58 = transfer...; mai multe cu „,”
-    buyer_vat: str = ""                  # codul de TVA al cumpărătorului, cum e scris pe factură (PartyTaxScheme), fără spații
-    buyer_country: str = ""              # țara cumpărătorului din adresa lui (PostalAddress/Country), „RO”, „DE”...; '' = nespus
+    vat_breakdown: tuple[tuple[Decimal, Decimal, Decimal], ...] = ()   # (rate, base, VAT) for each rate
+    tax_currency: str = ""               # currency in which the VAT is written (RON on a foreign-currency invoice)
+    vat_tax_currency: Decimal | None = None   # the VAT in that currency
+    prepaid: Decimal = Decimal(0)        # advance already paid, deducted from the total (LegalMonetaryTotal/PrepaidAmount)
+    vat_exemptions: str = ""             # VAT exemption reasons written on the invoice, per rate ("E: VATEX-EU-...")
+    payment_means: str = ""              # payment type (PaymentMeansCode): 10 = cash, 30/42/58 = transfer...; several separated by ","
+    buyer_vat: str = ""                  # the buyer's VAT code, as written on the invoice (PartyTaxScheme), without spaces
+    buyer_country: str = ""              # the buyer's country from its address (PostalAddress/Country), "RO", "DE"...; '' = not stated
 
     @property
     def month(self) -> str:
@@ -184,6 +183,6 @@ _COUNTY = re.compile(r"^(?:RO-)?([A-Z]{2})$")
 
 
 def region_of(subentity: str | None) -> str | None:
-    """Județul din adresa firmei: „RO-GJ” sau „GJ” → „GJ”. Altceva (oraș, text liber) → None."""
+    """County from a company address: "RO-GJ" or "GJ" -> "GJ". Anything else (a city, free text) -> None."""
     m = _COUNTY.match((subentity or "").strip().upper())
     return m.group(1) if m else None

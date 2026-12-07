@@ -1,8 +1,8 @@
-"""Cititor pentru facturile e-Factura (UBL 2.1 / CIUS-RO).
+"""Reader for Romanian e-Factura invoices (UBL 2.1 / CIUS-RO).
 
-Acceptă:
-- fișiere .xml (Invoice sau CreditNote);
-- arhivele .zip descărcate din SPV/API, care conțin factura și semnătura ANAF.
+Accepts:
+- .xml files (Invoice or CreditNote);
+- .zip archives downloaded from SPV/API, containing the invoice and the ANAF signature.
 """
 from __future__ import annotations
 
@@ -28,32 +28,31 @@ INVOICE_NS = "urn:oasis:names:specification:ubl:schema:xsd:Invoice-2"
 CREDIT_NS = "urn:oasis:names:specification:ubl:schema:xsd:CreditNote-2"
 
 
-# Limite pentru fișierele primite. O factură reală are câțiva zeci de KB; limitele sunt largi,
-# dar opresc fișierele făcute anume ca să umple memoria serverului (ex. „bombe” ZIP).
-MAX_XML_BYTES = 20 * 1024 * 1024          # o singură factură
-MAX_UPLOAD_BYTES = 100 * 1024 * 1024      # un fișier încărcat (.xml sau .zip)
-MAX_ZIP_MEMBERS = 5000                    # fișiere într-o arhivă
-MAX_ZIP_TOTAL_BYTES = 300 * 1024 * 1024   # tot conținutul unei arhive, dezarhivat
-MAX_AMOUNT = Decimal("1e13")              # peste atât, o sumă nu e reală
-MAX_IBANS = 5                             # conturi de plată citite dintr-o factură
-MAX_LINES = 10_000                        # linii într-o factură; mii de linii goale ar ține serverul ocupat degeaba
+# Limits for incoming files. A real invoice is a few tens of KB; the limits are generous,
+# but they stop files built on purpose to fill the server's memory (e.g. ZIP bombs).
+MAX_XML_BYTES = 20 * 1024 * 1024          # a single invoice
+MAX_UPLOAD_BYTES = 100 * 1024 * 1024      # one uploaded file (.xml or .zip)
+MAX_ZIP_MEMBERS = 5000                    # files in one archive
+MAX_ZIP_TOTAL_BYTES = 300 * 1024 * 1024   # total uncompressed content of one archive
+MAX_AMOUNT = Decimal("1e13")              # above this, an amount is not real
+MAX_IBANS = 5                             # payment accounts read from one invoice
+MAX_LINES = 10_000                        # lines in one invoice; thousands of empty lines would keep the server busy for nothing
 
 
 class NotAnInvoice(ValueError):
-    """Fișierul nu e o factură UBL (ex. semnătura ANAF, mesaj de eroare)."""
+    """The file is not a UBL invoice (e.g. the ANAF signature, an error message)."""
 
 
 class TooLarge(ValueError):
-    """Fișierul sau arhiva depășește limitele de mai sus."""
+    """The file or archive exceeds the limits above."""
 
 
 EFACTURA_MARK = "urn:efactura.mfinante.ro:cius-ro"   # din CustomizationID (cu litere mici): „...#compliant#urn:efactura.mfinante.ro:CIUS-RO:1.0.1”
 
 
 def _parser() -> etree.XMLParser:
-    """Cititor XML care nu urmează nimic din afara fișierului: fără entități, fără DTD, fără rețea.
-    Altfel, un XML răuvoitor ar putea face serverul să citească fișiere locale sau să consume
-    toată memoria."""
+    """XML parser that follows nothing outside the file: no entities, no DTD, no network.
+    Otherwise a malicious XML could make the server read local files or consume all memory."""
     return etree.XMLParser(resolve_entities=False, load_dtd=False, dtd_validation=False,
                            no_network=True, huge_tree=False, remove_comments=True, remove_pis=True)
 
@@ -66,8 +65,8 @@ def _text(node, path: str) -> str | None:
 
 
 def _gtin(line) -> str | None:
-    """Codul de bare al produsului de pe linie (`StandardItemIdentification/ID`, schemeID 0160 = GTIN), doar dacă cifra de
-    control se verifică. Alt sistem de coduri (schemeID diferit) nu e un cod de bare."""
+    """The product barcode on the line (`StandardItemIdentification/ID`, schemeID 0160 = GTIN), only if its check digit
+    is valid. Another coding scheme (different schemeID) is not a barcode."""
     node = line.find("cac:Item/cac:StandardItemIdentification/cbc:ID", NS)
     if node is None or node.text is None or (node.get("schemeID") or "0160").strip() != "0160":
         return None
@@ -83,7 +82,7 @@ def _dec(node, path: str, default: str | None = "0") -> Decimal | None:
     except InvalidOperation:
         return Decimal(default) if default is not None else None
     if not value.is_finite() or abs(value) > MAX_AMOUNT:      # NaN, Infinity, 1e999999
-        raise NotAnInvoice(f"Număr imposibil: {raw[:40]}")
+        raise NotAnInvoice(f"Impossible number: {raw[:40]}")
     return value
 
 
@@ -93,8 +92,8 @@ def _date(node, path: str) -> date | None:
 
 
 def _ibans(root) -> tuple[str, ...]:
-    """Conturile în care factura cere plata (cac:PaymentMeans/cac:PayeeFinancialAccount/cbc:ID), fără spații,
-    cu majuscule, fără dubluri. Un IBAN are cel mult 34 de caractere; altceva decât litere și cifre nu e cont."""
+    """Accounts to which the invoice asks for payment (cac:PaymentMeans/cac:PayeeFinancialAccount/cbc:ID), without spaces,
+    upper-cased, without duplicates. An IBAN has at most 34 characters; anything but letters and digits is not an account."""
     out = set()
     for node in root.findall("cac:PaymentMeans/cac:PayeeFinancialAccount/cbc:ID", NS)[:MAX_IBANS]:
         value = re.sub(r"\s+", "", (node.text or "")).upper()
@@ -104,7 +103,7 @@ def _ibans(root) -> tuple[str, ...]:
 
 
 def _charges(node) -> Decimal:
-    """Adaosurile minus reducerile (cac:AllowanceCharge) direct sub `node`: linie sau document."""
+    """Charges minus allowances (cac:AllowanceCharge) directly under `node`: a line or a document."""
     total = Decimal(0)
     for ac in node.findall("cac:AllowanceCharge", NS):
         amount = _dec(ac, "cbc:Amount")
@@ -133,15 +132,15 @@ def _party(node, role: str) -> Party:
 
 
 def parse_xml(data: bytes, source_file: str = "") -> Invoice:
-    """Citește o factură. Orice fișier care nu poate fi citit curat dă NotAnInvoice."""
+    """Read one invoice. Any file that cannot be read cleanly raises NotAnInvoice."""
     if len(data) > MAX_XML_BYTES:
-        raise TooLarge(f"Factură prea mare: {source_file}")
+        raise TooLarge(f"Invoice too large: {source_file}")
     try:
         return _parse(data, source_file)
     except NotAnInvoice:
         raise
-    except (ValueError, ArithmeticError) as exc:      # dată imposibilă, împărțire la zero etc.
-        raise NotAnInvoice(f"Factură cu date invalide: {exc}") from exc
+    except (ValueError, ArithmeticError) as exc:      # impossible date, division by zero, etc.
+        raise NotAnInvoice(f"Invoice with invalid data: {exc}") from exc
 
 
 def _parse(data: bytes, source_file: str) -> Invoice:
@@ -150,8 +149,8 @@ def _parse(data: bytes, source_file: str) -> Invoice:
     except etree.XMLSyntaxError as exc:
         raise NotAnInvoice(f"XML invalid: {exc}") from exc
     if root.getroottree().docinfo.doctype:
-        # facturile e-Factura nu au DOCTYPE; unul prezent e semnul unui fișier construit cu intenție
-        raise NotAnInvoice("XML cu DOCTYPE, refuzat")
+        # e-Factura invoices have no DOCTYPE; one present is a sign of a deliberately crafted file
+        raise NotAnInvoice("XML with DOCTYPE, refused")
 
     ns = etree.QName(root).namespace
     if ns == INVOICE_NS:
@@ -159,14 +158,14 @@ def _parse(data: bytes, source_file: str) -> Invoice:
     elif ns == CREDIT_NS:
         doc_type, line_tag, qty_tag = "credit_note", "cac:CreditNoteLine", "cbc:CreditedQuantity"
     else:
-        raise NotAnInvoice(f"Element rădăcină neașteptat: {root.tag}")
+        raise NotAnInvoice(f"Unexpected root element: {root.tag}")
 
-    # Doar facturi e-Factura: fiecare factură din SPV poartă marcajul CIUS-RO (BR-RO, validat de ANAF la încărcare). Un
-    # fișier UBL fără el n-a trecut prin e-Factura (export din alt program, factură din altă țară) și nu se citește.
+    # Only e-Factura invoices: every invoice from SPV carries the CIUS-RO mark (BR-RO, validated by ANAF on upload). A
+    # UBL file without it did not go through e-Factura (export from another program, invoice from another country) and is not read.
     if EFACTURA_MARK not in (_text(root, "cbc:CustomizationID") or "").lower():
-        raise NotAnInvoice("Nu e o factură e-Factura (lipsește marcajul CIUS-RO): biblioteca citește doar facturile din SPV")
+        raise NotAnInvoice("Not an e-Factura invoice (the CIUS-RO mark is missing): only invoices from SPV are read")
 
-    # Nota de credit anulează: o păstrăm cu semn negativ, ca sumele lunare să iasă corect.
+    # A credit note cancels: we keep it with a negative sign so that monthly totals come out right.
     sign = Decimal(-1) if doc_type == "credit_note" else Decimal(1)
 
     doc_start, doc_end = _date(root, "cac:InvoicePeriod/cbc:StartDate"), _date(root, "cac:InvoicePeriod/cbc:EndDate")
@@ -206,8 +205,8 @@ def _parse(data: bytes, source_file: str) -> Invoice:
     doc_adjust = (_dec(totals, "cbc:ChargeTotalAmount") - _dec(totals, "cbc:AllowanceTotalAmount")
                   if totals is not None else Decimal(0))
 
-    # O factură în valută are două TaxTotal: unul în moneda facturii (cu defalcarea pe cote) și unul doar cu TVA-ul
-    # în moneda TVA-ului (lei). Primul nu e mereu cel în moneda facturii, de aceea se aleg după currencyID.
+    # A foreign-currency invoice has two TaxTotal elements: one in the invoice currency (with the breakdown per rate) and one
+    # with only the VAT in the VAT currency (lei). The first is not always the one in the invoice currency, so pick by currencyID.
     currency = _text(root, "cbc:DocumentCurrencyCode") or "RON"
     tax_currency = (_text(root, "cbc:TaxCurrencyCode") or "").upper()
     tax_totals = root.findall("cac:TaxTotal", NS)
@@ -222,7 +221,7 @@ def _parse(data: bytes, source_file: str) -> Invoice:
         (_dec(st, "cac:TaxCategory/cbc:Percent"), _dec(st, "cbc:TaxableAmount") * sign, _dec(st, "cbc:TaxAmount") * sign)
         for st in (main.findall("cac:TaxSubtotal", NS) if main is not None else [])
     )
-    # motivele scutirii de TVA, pe cote: CIUS-RO le cere la scutiri, taxare inversă, export (BR-E-10, BR-AE-10...)
+    # VAT exemption reasons, per rate: CIUS-RO requires them for exemptions, reverse charge, export (BR-E-10, BR-AE-10...)
     reasons = []
     for st in (main.findall("cac:TaxSubtotal", NS) if main is not None else []):
         why = " ".join(x for x in (_text(st, "cac:TaxCategory/cbc:TaxExemptionReasonCode"),
@@ -238,7 +237,7 @@ def _parse(data: bytes, source_file: str) -> Invoice:
 
     issue = _date(root, "cbc:IssueDate")
     if issue is None:
-        raise NotAnInvoice("Lipsește data emiterii (cbc:IssueDate)")
+        raise NotAnInvoice("Missing issue date (cbc:IssueDate)")
 
     return Invoice(
         doc_type=doc_type,
@@ -275,39 +274,39 @@ def _parse(data: bytes, source_file: str) -> Invoice:
 
 
 def _from_zip(data: bytes, source: str) -> Iterator[Invoice]:
-    """Facturile dintr-o arhivă. O arhivă stricată (orice eroare a modulului zipfile, nu doar BadZipFile: un antet
-    stricat poate da și ValueError sau struct.error) e refuzată ca `zipfile.BadZipFile`, nu ca eroare a serverului."""
+    """The invoices in an archive. A corrupt archive (any error from the zipfile module, not only BadZipFile: a broken
+    header can also raise ValueError or struct.error) is refused as `zipfile.BadZipFile`, not as a server error."""
     try:
         zf = zipfile.ZipFile(io.BytesIO(data))
     except (ValueError, struct.error, KeyError, IndexError, UnicodeDecodeError) as exc:
-        raise zipfile.BadZipFile(f"Arhivă stricată: {source}") from exc
+        raise zipfile.BadZipFile(f"Corrupt archive: {source}") from exc
     with zf:
         yield from _zip_members(zf, source)
 
 
 def _zip_members(zf: zipfile.ZipFile, source: str) -> Iterator[Invoice]:
-    broken = (ValueError, struct.error, KeyError, IndexError, UnicodeDecodeError)   # antet stricat (zipfile le poate da)
+    broken = (ValueError, struct.error, KeyError, IndexError, UnicodeDecodeError)   # broken header (zipfile may raise these)
     try:
         members = zf.infolist()
     except broken as exc:
-        raise zipfile.BadZipFile(f"Arhivă stricată: {source}") from exc
+        raise zipfile.BadZipFile(f"Corrupt archive: {source}") from exc
     if len(members) > MAX_ZIP_MEMBERS:
-        raise TooLarge(f"Arhivă cu prea multe fișiere: {source}")
+        raise TooLarge(f"Archive with too many files: {source}")
     total = 0
     for info in members:
         member = info.filename
         base = member.rsplit("/", 1)[-1].lower()
         if info.is_dir() or not base.endswith(".xml") or base.startswith("semnatura"):
             continue
-        # Mărimea declarată în arhivă poate minți, așa că citim cu plafon, nu pe încredere.
+        # The size declared in the archive can lie, so we read with a cap instead of trusting it.
         try:
             with zf.open(info) as fh:
                 content = fh.read(MAX_XML_BYTES + 1)
         except broken as exc:
-            raise zipfile.BadZipFile(f"Arhivă stricată: {source}") from exc
+            raise zipfile.BadZipFile(f"Corrupt archive: {source}") from exc
         total += len(content)
         if len(content) > MAX_XML_BYTES or total > MAX_ZIP_TOTAL_BYTES:
-            raise TooLarge(f"Arhivă prea mare după dezarhivare: {source}")
+            raise TooLarge(f"Archive too large after extraction: {source}")
         try:
             yield parse_xml(content, source_file=f"{source}!{member}")
         except NotAnInvoice:
@@ -315,7 +314,7 @@ def _zip_members(zf: zipfile.ZipFile, source: str) -> Iterator[Invoice]:
 
 
 def read_bytes(name: str, data: bytes) -> Iterator[Invoice]:
-    """Citește un fișier primit ca octeți (încărcat prin aplicația web): .xml sau .zip."""
+    """Read a file received as bytes (e.g. uploaded through a web application): .xml or .zip."""
     lower = name.lower()
     if lower.endswith(".zip"):
         yield from _from_zip(data, name)
@@ -327,7 +326,7 @@ def read_bytes(name: str, data: bytes) -> Iterator[Invoice]:
 
 
 def read_path(path: Path) -> Iterator[Invoice]:
-    """Citește un fișier sau, recursiv, un folder cu .xml și .zip."""
+    """Read a file, or recursively a folder of .xml and .zip files."""
     files = [path] if path.is_file() else sorted(p for p in path.rglob("*") if p.is_file())
     for f in files:
         suffix = f.suffix.lower()

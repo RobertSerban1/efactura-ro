@@ -15,7 +15,7 @@ def test_reads_a_plain_invoice():
     assert inv.number == "SRV-0001"
     assert inv.issue_date.isoformat() == "2026-10-05"
     assert inv.month == "2026-10"
-    assert inv.supplier.cui == "12345674"          # fără „RO”
+    assert inv.supplier.cui == "12345674"          # without the "RO" prefix
     assert inv.supplier.name == "Furnizor Test SRL"
     assert inv.supplier.site == "furnizor.test"     # domeniul emailului, nu adresa
     assert inv.supplier.region == "GJ"
@@ -27,7 +27,7 @@ def test_reads_a_plain_invoice():
 
 
 def test_credit_note_is_negative():
-    xml = invoice_xml(number="SRV-S1", credit=True, lines=[line(1, "Mentenanță", 1, 500)])
+    xml = invoice_xml(number="SRV-S1", credit=True, lines=[line(1, "Maintenance", 1, 500)])
     inv = parse_xml(xml, "nc.xml")
     assert inv.doc_type == "credit_note"
     assert inv.lines[0].quantity == Decimal("-1")
@@ -87,7 +87,7 @@ def test_read_path_walks_a_folder(tmp_path: Path):
 def test_helpers():
     assert normalize_cui("RO 12345678") == "12345678"
     assert gtin_ok("4006381333931") == "04006381333931"
-    assert gtin_ok("0400638133393") is None            # cod intern GS1 (prefix 04) sau cifră greșită
-    assert region_of("RO-GJ") == "GJ" and region_of("Târgu Jiu") is None
-    assert site_of("ana@gmail.com") == ""             # gratuit: nu spune nimic despre firmă
-    assert item_key("Mentenanță octombrie 2026") == item_key("Mentenanță septembrie 2026")
+    assert gtin_ok("0400638133393") is None            # internal GS1 code (prefix 04) or wrong check digit
+    assert region_of("RO-GJ") == "GJ" and region_of("Targu Jiu") is None
+    assert site_of("ana@gmail.com") == ""             # free provider: says nothing about the company
+    assert item_key("Mentenanță octombrie 2026") == item_key("Mentenanță septembrie 2026")  # months are ignored
